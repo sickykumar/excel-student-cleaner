@@ -43,7 +43,7 @@ export function AppShell({ children }) {
   const navItems = [
     { id: 'dashboard', label: 'Home', icon: LayoutDashboard, enabled: true },
     { id: 'upload', label: '1. Choose File', icon: UploadCloud, enabled: true },
-    { id: 'mapping', label: '2. Check Columns', icon: Columns3, enabled: activeHeaders.length > 0 },
+    { id: 'mapping', label: '2. Match Key Columns', icon: Columns3, enabled: activeHeaders.length > 0 },
     { id: 'preview', label: '3. Review List', icon: TableProperties, enabled: Boolean(processingResult) },
     {
       id: 'review',

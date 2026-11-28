@@ -21,10 +21,10 @@ export function Dashboard() {
         </span>
 
         <h2 className="mt-4 text-2xl sm:text-3xl font-bold tracking-tight">
-          Drop Your Student Excel File — Get Clean Output Instantly
+          Remove Duplicate Student Rows — Keep All Your Columns
         </h2>
         <p className="mt-1.5 text-sm text-blue-100">
-          Automatically finds duplicate Roll Number + Department rows and keeps only the latest record.
+          Automatically finds duplicate student rows (using University Roll Number + Department), removes older rows, and keeps only the latest row with all original columns intact.
         </p>
 
         {/* Big Instant Drag & Drop Zone */}

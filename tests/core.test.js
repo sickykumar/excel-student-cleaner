@@ -19,7 +19,7 @@ describe('Dynamic Header Detection (Any Column Position)', () => {
   it('detects Format A, Format B, and Format C regardless of column order', () => {
     const formatA = ['Roll Number', 'Student Name', 'Department', 'Updated Time'];
     const resA = detectColumnMappings(formatA);
-    expect(resA.mappings).toEqual({
+    expect(resA.mappings).toMatchObject({
       rollNumber: 'Roll Number',
       studentName: 'Student Name',
       department: 'Department',
@@ -28,7 +28,7 @@ describe('Dynamic Header Detection (Any Column Position)', () => {
 
     const formatB = ['Updated Time', 'Department', 'Student Name', 'University Roll Number'];
     const resB = detectColumnMappings(formatB);
-    expect(resB.mappings).toEqual({
+    expect(resB.mappings).toMatchObject({
       rollNumber: 'University Roll Number',
       studentName: 'Student Name',
       department: 'Department',
@@ -43,7 +43,7 @@ describe('Dynamic Header Detection (Any Column Position)', () => {
       'University Registration Number',
     ];
     const resC = detectColumnMappings(formatC);
-    expect(resC.mappings).toEqual({
+    expect(resC.mappings).toMatchObject({
       rollNumber: 'University Registration Number',
       studentName: 'Student Name',
       department: 'Department',
@@ -254,5 +254,182 @@ describe('Excel Export & Round-Trip Verification', () => {
 
     const parsedReport = XLSX.read(reportBuf, { type: 'array' });
     expect(parsedReport.SheetNames).toContain('Processing Summary');
+  });
+});
+
+describe('Real-World Edge Cases (University vs Class Roll, Formatting & Banner Rows)', () => {
+  it('always selects University Roll Number over Class Roll Number when both exist', () => {
+    const headers = ['Class Roll No', 'Student Name', 'Department', 'University Roll Number', 'Updated At'];
+    const detection = detectColumnMappings(headers);
+    expect(detection.mappings.rollNumber).toBe('University Roll Number');
+    expect(detection.details.rollNumber.status).toBe('CONFIDENT');
+  });
+
+  it('matches roll numbers with hyphens, slashes, leading zeros, and dotted departments', () => {
+    const mappings = {
+      rollNumber: 'University Roll No',
+      studentName: 'Name',
+      department: 'Department',
+      updatedAt: 'Updated At',
+    };
+    const rows = [
+      {
+        rowNumber: 2,
+        data: {
+          'University Roll No': '22-0101',
+          Name: 'Rohan Das',
+          Department: 'C.S.E.',
+          'Updated At': '2025-03-01 09:00',
+        },
+      },
+      {
+        rowNumber: 3,
+        data: {
+          'University Roll No': '0220101',
+          Name: 'Rohan Das',
+          Department: 'CSE',
+          'Updated At': '2025-03-01 11:00',
+        },
+      },
+    ];
+
+    const result = detectDuplicates(rows, mappings, 'AUTO');
+    expect(result.summary.duplicateGroups).toBe(1);
+    expect(result.summary.recordsToKeep).toBe(1);
+    expect(result.summary.recordsToRemove).toBe(1);
+    expect(result.records[1].status).toBe(RECORD_STATUS.LATEST_RECORD);
+  });
+
+  it('flags same-name + same-dept students with suffix/typo roll formats for manual review', () => {
+    const mappings = {
+      rollNumber: 'Roll No',
+      studentName: 'Name',
+      department: 'Department',
+      updatedAt: 'Updated At',
+    };
+    const rows = [
+      {
+        rowNumber: 2,
+        data: {
+          'Roll No': '22CSE12',
+          Name: 'Sneha Roy',
+          Department: 'CSE',
+          'Updated At': '2025-03-01 09:00',
+        },
+      },
+      {
+        rowNumber: 3,
+        data: {
+          'Roll No': '12',
+          Name: 'Sneha Roy',
+          Department: 'CSE',
+          'Updated At': '2025-03-01 10:00',
+        },
+      },
+      {
+        rowNumber: 4,
+        data: {
+          'Roll No': '22CSE99',
+          Name: 'Sneha Roy',
+          Department: 'CSE',
+          'Updated At': '2025-03-01 10:00',
+        },
+      },
+    ];
+
+    const result = detectDuplicates(rows, mappings, 'AUTO');
+    // Row 2 & 3 (22CSE12 vs 12) flagged for review; Row 4 (22CSE99) stays UNIQUE
+    expect(result.summary.needsReviewRecords).toBe(2);
+    expect(result.records[0].status).toBe(RECORD_STATUS.NEEDS_REVIEW);
+    expect(result.records[1].status).toBe(RECORD_STATUS.NEEDS_REVIEW);
+    expect(result.records[2].status).toBe(RECORD_STATUS.UNIQUE);
+  });
+
+  it('skips college title banner rows above the actual table headers', () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['ABC Institute of Technology - Student Attendance'],
+      ['Academic Year 2025-26'],
+      ['University Roll No', 'Student Name', 'Department', 'Updated At'],
+      ['220501', 'Kiran', 'ECE', '2025-04-01 10:00'],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+
+    const parsed = parseWorkbookBuffer(buf, 'banner.xlsx');
+    const sheet = parsed.sheets.Students;
+    expect(sheet.headers).toEqual(['University Roll No', 'Student Name', 'Department', 'Updated At']);
+    expect(sheet.rows).toHaveLength(1);
+    expect(sheet.rows[0].data['Student Name']).toBe('Kiran');
+  });
+
+  it('prioritizes Registration No. as primary key when present, with Examination Roll No as backup', () => {
+    const headers = [
+      'Timestamp',
+      'Email',
+      'Class Roll No. (BTECH/CSE/23/...)',
+      'Examination Roll No',
+      'Registration No.',
+      'Student Name',
+      'Department',
+    ];
+    const detection = detectColumnMappings(headers);
+    expect(detection.mappings.rollNumber).toBe('Registration No.');
+    expect(detection.details.rollNumber.status).toBe('CONFIDENT');
+    expect(detection.mappings.registrationNo).toBe('Examination Roll No');
+    expect(detection.mappings.studentName).toBe('Student Name');
+    expect(detection.mappings.department).toBe('Department');
+    expect(detection.mappings.updatedAt).toBe('Timestamp');
+  });
+
+  it('uses Examination Roll No as primary key when Registration No. is absent', () => {
+    const headers = [
+      'Timestamp',
+      'Class Roll No. (BTECH/CSE/23/...)',
+      'Examination Roll No',
+      'Student Name',
+      'Department',
+    ];
+    const detection = detectColumnMappings(headers);
+    expect(detection.mappings.rollNumber).toBe('Examination Roll No');
+    expect(detection.details.rollNumber.status).toBe('CONFIDENT');
+    expect(detection.mappings.registrationNo).toBe('');
+  });
+
+  it('flags duplicate students when Examination Roll No differs but optional Registration No + Dept match', () => {
+    const mappings = {
+      rollNumber: 'Examination Roll No',
+      registrationNo: 'Registration No.',
+      studentName: 'Student Name',
+      department: 'Department',
+      updatedAt: 'Timestamp',
+    };
+    const rows = [
+      {
+        rowNumber: 2,
+        data: {
+          'Examination Roll No': '2300101',
+          'Registration No.': 'REG-2023-889',
+          'Student Name': 'Ankit Kumar',
+          Department: 'CSE',
+          Timestamp: '2026-04-01 10:00',
+        },
+      },
+      {
+        rowNumber: 3,
+        data: {
+          'Examination Roll No': '2300199', // typo in exam roll
+          'Registration No.': 'REG-2023-889',
+          'Student Name': 'Ankit Kumar',
+          Department: 'CSE',
+          Timestamp: '2026-04-01 12:00',
+        },
+      },
+    ];
+
+    const result = detectDuplicates(rows, mappings, 'AUTO');
+    expect(result.summary.needsReviewRecords).toBe(2);
+    expect(result.records[0].status).toBe(RECORD_STATUS.NEEDS_REVIEW);
+    expect(result.records[1].status).toBe(RECORD_STATUS.NEEDS_REVIEW);
   });
 });

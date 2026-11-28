@@ -1,4 +1,4 @@
-import { REQUIRED_FIELDS } from './headerDetector.js';
+import { ALL_MAPPING_FIELDS } from './headerDetector.js';
 import { isEmptyValue } from '../utils/validators.js';
 
 /**
@@ -34,10 +34,12 @@ export function validateColumnMappings(mappings = {}, availableHeaders = []) {
   const usedColumns = new Map();
   const duplicateColumns = [];
 
-  for (const field of REQUIRED_FIELDS) {
+  for (const field of ALL_MAPPING_FIELDS) {
     const col = mappings[field.key];
     if (!col || !col.trim()) {
-      errors[field.key] = `Please select a column for ${field.label}.`;
+      if (field.required) {
+        errors[field.key] = `Please select a column for ${field.label}.`;
+      }
       continue;
     }
 

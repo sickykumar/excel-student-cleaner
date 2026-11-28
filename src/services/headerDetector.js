@@ -1,8 +1,8 @@
 export const REQUIRED_FIELDS = [
   {
     key: 'rollNumber',
-    label: 'University Roll Number',
-    description: 'Unique student roll or registration number (used with Department to detect duplicates)',
+    label: 'Primary Student ID (Registration No / Exam or Univ Roll No)',
+    description: 'Priority 1: Registration No (if present), otherwise Examination / University Roll No',
     required: true,
   },
   {
@@ -14,7 +14,7 @@ export const REQUIRED_FIELDS = [
   {
     key: 'department',
     label: 'Department',
-    description: 'Academic department, branch, or stream (used with Roll Number)',
+    description: 'Academic department, branch, or stream (used with Primary ID)',
     required: true,
   },
   {
@@ -25,22 +25,61 @@ export const REQUIRED_FIELDS = [
   },
 ];
 
+export const OPTIONAL_FIELDS = [
+  {
+    key: 'registrationNo',
+    label: 'Secondary / Backup ID (Optional)',
+    description: 'Optional second ID (e.g. Exam/Univ Roll No) to catch duplicates if Primary ID has a typo or is blank',
+    required: false,
+  },
+];
+
+export const ALL_MAPPING_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
+
+// Tiered priority for Primary Student ID:
+// Tier 1 (1.00): Registration No
+// Tier 2 (0.90): University Roll No / Examination Roll No (same concept, different column names)
+// Tier 3 (0.80): Enrollment No / generic Roll No
+// Tier 4 (0.55): Class / Section / College Roll No
+const PRIMARY_ID_TIER1 = [
+  'university registration number',
+  'university registration no',
+  'registration number',
+  'registration no',
+  'regd no',
+  'reg no',
+  'reg number',
+];
+
+const PRIMARY_ID_TIER2 = [
+  'university roll number',
+  'university roll no',
+  'university roll',
+  'univ roll number',
+  'univ roll no',
+  'examination roll number',
+  'examination roll no',
+  'examination roll',
+  'exam roll number',
+  'exam roll no',
+  'exam roll',
+];
+
 const FIELD_ALIASES = {
   rollNumber: [
-    'university roll number',
-    'university roll no',
-    'university roll',
-    'roll number',
-    'roll no',
-    'registration number',
-    'university registration no',
-    'university registration number',
-    'reg no',
-    'reg number',
+    ...PRIMARY_ID_TIER1,
+    ...PRIMARY_ID_TIER2,
+    'enrollment no',
+    'enrollment number',
     'student roll number',
     'student roll no',
+    'roll number',
+    'roll no',
     'roll',
-    'univ roll no',
+  ],
+  registrationNo: [
+    ...PRIMARY_ID_TIER2,
+    ...PRIMARY_ID_TIER1,
     'enrollment no',
     'enrollment number',
   ],
@@ -112,18 +151,34 @@ function tokenSimilarity(a, b) {
 
 function scoreHeaderForField(normalizedHeader, fieldKey) {
   if (!normalizedHeader) return 0;
+
+  // Strongly deprioritize "Class Roll Number" / "Section Roll" so Registration No
+  // or University/Examination Roll Number always wins as primary key.
+  if (
+    (fieldKey === 'rollNumber' || fieldKey === 'registrationNo') &&
+    /\b(class|section|college|local)\b/.test(normalizedHeader) &&
+    !/\b(university|univ|examination|exam|registration|enrollment)\b/.test(normalizedHeader)
+  ) {
+    return 0.55;
+  }
+
+  // Tiered exact scoring for rollNumber so Registration No (1.0) > Exam/Univ Roll (0.90) > Generic Roll (0.80)
+  if (fieldKey === 'rollNumber') {
+    if (PRIMARY_ID_TIER1.includes(normalizedHeader)) return 1.0;
+    if (PRIMARY_ID_TIER2.includes(normalizedHeader)) return 0.9;
+  }
+
   const aliases = FIELD_ALIASES[fieldKey] || [];
   let bestScore = 0;
 
   for (let i = 0; i < aliases.length; i++) {
     const alias = aliases[i];
     if (normalizedHeader === alias) {
-      // Exact alias match: slight preference to earlier/more specific aliases
-      return 1 - i * 0.002;
+      return fieldKey === 'rollNumber' ? 0.8 : 1 - i * 0.002;
     }
     const sim = tokenSimilarity(normalizedHeader, alias);
     if (sim > bestScore) {
-      bestScore = sim;
+      bestScore = fieldKey === 'rollNumber' ? Math.min(sim, 0.78) : sim;
     }
   }
 
@@ -155,7 +210,7 @@ export function detectColumnMappings(headers = []) {
 
   // Score every (field, header) pair
   const fieldCandidates = {};
-  for (const field of REQUIRED_FIELDS) {
+  for (const field of ALL_MAPPING_FIELDS) {
     const scored = normalizedList
       .map((item) => ({
         header: item.raw,
@@ -173,12 +228,16 @@ export function detectColumnMappings(headers = []) {
   const details = {};
   let requiresManualReview = false;
 
-  // Sort fields by their top candidate score descending so exact matches win first
-  const sortedFields = [...REQUIRED_FIELDS].sort((a, b) => {
-    const topA = fieldCandidates[a.key][0]?.score ?? 0;
-    const topB = fieldCandidates[b.key][0]?.score ?? 0;
-    return topB - topA;
-  });
+  // Sort required fields by their top candidate score descending so exact matches win first;
+  // optional fields are assigned afterwards so they never steal a primary key column.
+  const sortedFields = [
+    ...[...REQUIRED_FIELDS].sort((a, b) => {
+      const topA = fieldCandidates[a.key][0]?.score ?? 0;
+      const topB = fieldCandidates[b.key][0]?.score ?? 0;
+      return topB - topA;
+    }),
+    ...OPTIONAL_FIELDS,
+  ];
 
   for (const field of sortedFields) {
     const candidates = fieldCandidates[field.key];
@@ -189,16 +248,41 @@ export function detectColumnMappings(headers = []) {
       details[field.key] = {
         column: '',
         confidence: 0,
-        status: 'MISSING',
+        status: field.required ? 'MISSING' : 'OPTIONAL',
         candidates,
       };
-      requiresManualReview = true;
+      if (field.required) {
+        requiresManualReview = true;
+      }
       continue;
     }
 
     const best = available[0];
     const second = available[1];
     const hasCloseCompetitor = second && best.score - second.score < 0.08 && second.score >= 0.65;
+
+    if (!field.required) {
+      // Optional field: auto-select only if confident (>= 0.8), otherwise leave unselected
+      if (best.score >= 0.8) {
+        mappings[field.key] = best.header;
+        assignedColumns.add(best.header);
+        details[field.key] = {
+          column: best.header,
+          confidence: Math.round(best.score * 100),
+          status: 'CONFIDENT',
+          candidates: available.slice(0, 4),
+        };
+      } else {
+        mappings[field.key] = '';
+        details[field.key] = {
+          column: '',
+          confidence: 0,
+          status: 'OPTIONAL',
+          candidates: available.slice(0, 4),
+        };
+      }
+      continue;
+    }
 
     if (hasCloseCompetitor || best.score < 0.75) {
       // Do not silently guess when multiple columns match closely or confidence is low

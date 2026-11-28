@@ -49,19 +49,53 @@ export function isEmptyValue(value) {
 }
 
 /**
+ * Strip invisible Unicode spaces (NBSP, zero-width) and trim.
+ */
+function cleanText(value) {
+  return String(value)
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .trim();
+}
+
+/**
  * Safely normalize Roll Number for composite key matching.
- * Trims whitespace, collapses internal whitespace, and uppercases.
+ * Handles spaces, hyphens, slashes, dots, underscores, and leading zeros on numeric IDs
+ * (e.g. "22-0101", "22/0101", " 220101 ", "0220101" -> "220101") while preserving original cell values for export.
  */
 export function normalizeRollNumber(value) {
   if (isEmptyValue(value)) return '';
-  return String(value).trim().replace(/\s+/g, ' ').toUpperCase();
+  let str = cleanText(value).toUpperCase();
+  // Remove common roll-number separators students type inconsistently
+  str = str.replace(/[\s\-_/.]+/g, '');
+  // Strip leading zeros on purely numeric roll numbers (e.g. "00220101" -> "220101")
+  if (/^0+\d+$/.test(str)) {
+    str = str.replace(/^0+/, '');
+  }
+  return str;
 }
 
 /**
  * Safely normalize Department for composite key matching.
- * Trims whitespace, collapses internal whitespace, and uppercases.
+ * Handles dots/punctuation/extra spaces (e.g. "C.S.E." -> "CSE", "cs & e" -> "CS E").
  */
 export function normalizeDepartment(value) {
   if (isEmptyValue(value)) return '';
-  return String(value).trim().replace(/\s+/g, ' ').toUpperCase();
+  return cleanText(value)
+    .toUpperCase()
+    .replace(/\./g, '')
+    .replace(/[&/\\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Normalize Student Name for secondary similarity checks.
+ */
+export function normalizeName(value) {
+  if (isEmptyValue(value)) return '';
+  return cleanText(value)
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

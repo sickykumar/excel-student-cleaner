@@ -57,16 +57,29 @@ export function extractSheetData(sheet, fileName, sheetName) {
     return { headers: [], rows: [], isEmpty: true };
   }
 
-  // Find first non-empty row as header row
+  // Find the most likely header row within the first 15 rows.
+  // Skips single-cell college/department title banners above the actual table headers.
   let headerRowIdx = 0;
-  while (
-    headerRowIdx < matrix.length &&
-    matrix[headerRowIdx].every((cell) => cell === null || cell === undefined || String(cell).trim() === '')
-  ) {
-    headerRowIdx++;
+  let bestNonEmptyCount = -1;
+  const scanLimit = Math.min(matrix.length, 15);
+
+  for (let r = 0; r < scanLimit; r++) {
+    const row = matrix[r] || [];
+    const nonEmptyCount = row.filter(
+      (cell) => cell !== null && cell !== undefined && String(cell).trim() !== ''
+    ).length;
+    if (nonEmptyCount > bestNonEmptyCount) {
+      bestNonEmptyCount = nonEmptyCount;
+      headerRowIdx = r;
+    }
+    // If we found a row with at least 3 non-empty cells and it's the first such row,
+    // check if the next row has even more; otherwise stop early.
+    if (nonEmptyCount >= 4) {
+      break;
+    }
   }
 
-  if (headerRowIdx >= matrix.length) {
+  if (bestNonEmptyCount <= 0) {
     return { headers: [], rows: [], isEmpty: true };
   }
 

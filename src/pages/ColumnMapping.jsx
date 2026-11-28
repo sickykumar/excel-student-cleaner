@@ -9,7 +9,7 @@ import {
   Columns3,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.jsx';
-import { REQUIRED_FIELDS } from '../services/headerDetector.js';
+import { ALL_MAPPING_FIELDS } from '../services/headerDetector.js';
 import { getColumnSamples, validateColumnMappings } from '../services/columnMapper.js';
 import { detectAmbiguousDates } from '../services/timestampParser.js';
 
@@ -74,10 +74,10 @@ export function ColumnMapping() {
         <div>
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
             <Columns3 className="w-6 h-6 text-blue-600 dark:text-blue-400" />
-            Step 2: Check Your Excel Columns
+            Step 2: Match Columns (Only Duplicate Rows Will Be Removed)
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            We automatically matched these 4 columns from your file. Please check the sample values below, then click the green button.
+            Select which columns hold University Roll Number (primary key), Name, Department, and Updated Time. Every column in your Excel file is preserved in the output.
           </p>
         </div>
 
@@ -105,7 +105,7 @@ export function ColumnMapping() {
 
       {/* Mapping Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {REQUIRED_FIELDS.map((field) => {
+        {ALL_MAPPING_FIELDS.map((field) => {
           const selectedCol = localMappings[field.key] || '';
           const detail = detectionResult?.details?.[field.key];
           const fieldError = validation.errors[field.key];
@@ -113,6 +113,7 @@ export function ColumnMapping() {
 
           const isConfident =
             !fieldError &&
+            selectedCol &&
             detail?.status === 'CONFIDENT' &&
             detail?.column === selectedCol;
 
@@ -141,6 +142,10 @@ export function ColumnMapping() {
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     {detail.confidence}% Match
                   </span>
+                ) : !field.required && !selectedCol ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    Optional
+                  </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300">
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -162,7 +167,7 @@ export function ColumnMapping() {
                   onChange={(e) => handleFieldChange(field.key, e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">-- Select a column --</option>
+                  <option value="">{field.required ? '-- Select a column --' : '-- None (Optional) --'}</option>
                   {activeHeaders.map((h) => (
                     <option key={h} value={h}>
                       {h}
